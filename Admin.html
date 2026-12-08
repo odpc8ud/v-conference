@@ -137,6 +137,7 @@
       .btn-copy:hover { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
       #lineText { min-height: 300px; font-size: 13.5px; line-height: 1.65; }
       @media print { .btn-copy { display: none !important; } }
+      .req-date { font-size: 13.5px; font-weight: 600; color: var(--color-primary); margin-bottom: 2px; }
       /* ===== แท็บ ตรวจสอบห้องออนไลน์ว่าง ===== */
       .free-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
       .free-head h2 { font-size: 21px; }
@@ -179,16 +180,16 @@
       <div class="brand">
         <div class="brand-mark">ODPC8</div>
         <div class="brand-text">
-          <div class="title">จัดการคำขอใช้ห้องประชุม V-Con</div>
+          <div class="title">จัดการคำขอใช้ห้องประชุม</div>
           <div class="subtitle">สำหรับเจ้าหน้าที่ผู้ดูแลระบบ</div>
         </div>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
         <a class="topbar-link" href="<?= baseUrl ?>?page=schedule"
-          >ตารางประชุม V-Con</a
+          >ตารางประชุม</a
         >
         <a class="topbar-link" href="<?= baseUrl ?>?page=form"
-          >หน้าแจ้งขอใช้ห้องประชุม V-Con</a
+          >หน้าแจ้งขอใช้ห้องประชุม</a
         >
         <button
           type="button"
@@ -249,12 +250,25 @@
               <span class="filter-label">สถานะกิจกรรม</span>
               <div class="filter-pills" id="activityPills"></div>
             </div>
-            <input
-              type="text"
-              class="search-box"
-              id="searchBox"
-              placeholder="ค้นหาชื่อผู้ขอใช้งาน / ชื่อการประชุม / กลุ่มงาน"
-            />
+            <div class="filter-row">
+              <span class="filter-label">เรียงตาม</span>
+              <select id="sortSel" style="width: auto; min-width: 230px">
+                <option value="near">วันที่ประชุม (ใกล้ถึงก่อน)</option>
+                <option value="new">วันที่ประชุม (ใหม่ → เก่า)</option>
+                <option value="old">วันที่ประชุม (เก่า → ใหม่)</option>
+                <option value="submitted">วันที่ส่งคำขอ (ล่าสุดก่อน)</option>
+              </select>
+            </div>
+            <div class="filter-row">
+              <input
+                type="text"
+                class="search-box"
+                id="searchBox"
+                placeholder="ค้นหาชื่อผู้ขอใช้งาน / ชื่อการประชุม / กลุ่มงาน / วันที่ (เช่น 14/12/2569)"
+              />
+              <input type="date" id="dateFilter" style="width: auto" aria-label="กรองตามวันที่ประชุม" />
+              <button type="button" class="btn-secondary" id="dateClear">ล้างวันที่</button>
+            </div>
           </div>
 
           <div class="request-list" id="requestList"></div>
@@ -381,6 +395,7 @@
             />
             <datalist id="meetingRoomSuggestions"></datalist>
             <div class="field-hint" id="roomConflictHint" style="margin-top: 6px"></div>
+            <div class="field-hint" id="zoomPresetHint" style="margin-top: 4px"></div>
           </div>
           <div>
             <label class="field-label">HOST ID</label>
@@ -443,7 +458,7 @@
     <div class="toast" id="toast"></div>
 
     <script>
-      let CURRENT_FILTER = { status: "all", activityStatus: "all", search: "" };
+      let CURRENT_FILTER = { status: "all", activityStatus: "all", search: "", date: "", sort: "near" };
       let CURRENT_ROWS = [];
       let ACTIVE_ROW = null;
       let META = { bookingStatuses: [], activityStatuses: [] };
@@ -544,15 +559,24 @@
             (r) => r.activityStatus === CURRENT_FILTER.activityStatus,
           );
         }
-        if (CURRENT_FILTER.search) {
-          const q = CURRENT_FILTER.search.toLowerCase();
-          rows = rows.filter(
-            (r) =>
-              (r.requester + " " + r.title + " " + r.group)
-                .toLowerCase()
-                .indexOf(q) !== -1,
-          );
+        if (CURRENT_FILTER.date) {
+          rows = rows.filter((r) => rowDays(r).indexOf(CURRENT_FILTER.date) !== -1);
         }
+        if (CURRENT_FILTER.search) {
+          const q = CURRENT_FILTER.search.trim().toLowerCase();
+          const qd = parseDateQuery(q); // พิมพ์เป็นวันที่ เช่น 14/12/2569, 14/12, 12/2569, 2026-12-14
+          if (qd) {
+            rows = rows.filter((r) => rowDays(r).some((d) => dayMatchesQuery(d, qd)));
+          } else {
+            rows = rows.filter(
+              (r) =>
+                (r.requester + " " + r.title + " " + r.group + " " + r.meetingDate + " " + r.endDate)
+                  .toLowerCase()
+                  .indexOf(q) !== -1,
+            );
+          }
+        }
+        rows = sortRows(rows);
         CURRENT_ROWS = rows;
         renderList(rows);
       }
@@ -573,6 +597,7 @@
         <div class="request-card">
           <div class="request-card-header">
             <div>
+              <div class="req-date">📅 วันที่ประชุม ${escapeHtml(dateRangeText(r))}${r.meetingTime ? " • " + escapeHtml(r.meetingTime) : ""}${isHappeningToday(r) ? ' <span class="badge approved">วันนี้</span>' : ""}</div>
               <div class="request-card-title">${escapeHtml(r.title)}</div>
               <div class="request-card-sub">${escapeHtml(r.requester)}${r.nickname ? " (" + escapeHtml(r.nickname) + ")" : ""} • ${escapeHtml(r.group)}</div>
             </div>
@@ -631,6 +656,7 @@
               return;
             }
             // ค่าเก่าในชีตบางแถวเป็น "ยกเลิกประชุม" → ปรับเป็น "ยกเลิก" ให้ตรงกับตัวเลือก/ตัวกรอง/สีป้าย
+            loadZoomPresets();
             ALL_ROWS = res.rows.map((r) => {
               if (String(r.activityStatus).indexOf("ยกเลิก") !== -1)
                 r.activityStatus = "ยกเลิก";
@@ -698,6 +724,8 @@
           : "ยังไม่เคยส่งอีเมลแจ้งผลสำหรับคำขอนี้";
 
         document.getElementById("modalOverlay").classList.remove("hidden");
+        APPLIED_ROOM = normZoomRoom(row.meetingRoom); // ห้องที่ข้อมูลในฟอร์มตรงอยู่แล้ว ไม่เติมทับตอนเปิด
+        document.getElementById("zoomPresetHint").textContent = "";
         updateRoomConflict();
       }
 
@@ -784,6 +812,8 @@
         });
         input.addEventListener("input", updateRoomConflict);
         input.addEventListener("change", updateRoomConflict);
+        input.addEventListener("input", function () { applyZoomPreset(false); });
+        input.addEventListener("change", function () { applyZoomPreset(true); });
         ["fBookingStatus", "fActivityStatus"].forEach(function (id) {
           document.getElementById(id).addEventListener("change", updateRoomConflict);
         });
@@ -889,7 +919,13 @@
         ไม่อนุมัติ: "#c0433a",
       };
       const FISCAL_MONTHS = [10, 11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9]; // เรียงตามปีงบประมาณ ต.ค. -> ก.ย.
-      const FY_BASE = [2570, 2571, 2572]; // ปีงบประมาณที่ให้เลือกเสมอ
+      const FY_MIN = 2570; // ปีงบประมาณแรกสุดที่มีข้อมูล
+      // ปีงบประมาณที่ให้เลือกเสมอ = ปีก่อน/ปีนี้/ปีถัดไป (คำนวณอัตโนมัติ ไม่ต้องแก้ทุกปี)
+      const FY_BASE = (function () {
+        const n = new Date();
+        const c = n.getMonth() + 1 >= 10 ? n.getFullYear() + 544 : n.getFullYear() + 543;
+        return [Math.max(FY_MIN, c - 1), c, c + 1];
+      })();
       // ปีงบประมาณ (พ.ศ.) ของวันที่ p: ต.ค.-ธ.ค. นับเป็นปีงบถัดไป เช่น 1 ต.ค. 2569 = ปีงบ 2570
       const fiscalYear = (p) => (p.m >= 10 ? p.y + 544 : p.y + 543);
       function currentFiscalYear() {
@@ -919,6 +955,27 @@
             (y !== "all" ? " " + (Number(m) >= 10 ? y - 1 : y) : "");
         if (g !== "all") t += " • " + g;
         return t;
+      }
+      // ห้องประชุมที่แสดงในแดชบอร์ด (ที่เหลือรวมเป็น "อื่นๆ") — แก้ที่นี่ที่เดียว
+      // match = ข้อความที่ใช้จับคู่กับช่อง "สถานที่จัดประชุม" (รวมชื่อที่พิมพ์ต่างกัน เช่น สำโขง/ลำโขง)
+      const DASH_ROOMS = [
+        { name: "ห้องประชุมภูผานาคี", match: /ภูผานาคี/ },
+        { name: "ห้องประชุมมงกุฎอีสาน", match: /มงกุฎ/ },
+        { name: "ห้องประชุมเจ้าหน้าที่", match: /เจ้าหน้าที่/ },
+        { name: "ห้องประชุมสำโขงนาคา", match: /โขงนาคา/ },
+        // ถ้าต้องการแสดงห้องศูนย์ EOC แยก ให้เอา // ข้างหน้าบรรทัดนี้ออก
+        // { name: "ห้องประชุมศูนย์ EOC", match: /EOC/i },
+      ];
+      function roomBucket(r) {
+        const s = String((r && r.room) || "");
+        const f = DASH_ROOMS.find((x) => x.match.test(s));
+        return f ? f.name : "อื่นๆ";
+      }
+      function roomEntries(rows) {
+        const e = countBy(rows, roomBucket).filter((x) => x[0] !== "อื่นๆ");
+        const other = rows.filter((r) => roomBucket(r) === "อื่นๆ").length;
+        if (other) e.push(["อื่นๆ", other]);
+        return e;
       }
       const CHARTS = {};
       let DASH_INIT = false;
@@ -1043,7 +1100,7 @@
               ALL_ROWS.map((r) => parseDmy(r.meetingDate))
                 .filter(Boolean)
                 .map(fiscalYear)
-                .filter((y) => y >= FY_BASE[0]),
+                .filter((y) => y >= FY_MIN),
             ),
           ),
         ].sort((a, b) => a - b);
@@ -1141,14 +1198,7 @@
           ),
           "doughnut",
         );
-        pieChart(
-          "chRoom",
-          topN(
-            countBy(rows, (r) => shortRoom(r.room)),
-            8,
-          ),
-          "pie",
-        );
+        pieChart("chRoom", roomEntries(rows), "pie");
         pieChart(
           "chHost",
           topN(
@@ -1188,19 +1238,9 @@
           [{ data: monthCounts, backgroundColor: PALETTE[2] }],
         );
 
-        const topRooms = countBy(rows, (r) => shortRoom(r.room))
-          .slice(0, 6)
-          .map((e) => e[0]);
-        const rk = (r) =>
-          topRooms.indexOf(shortRoom(r.room)) >= 0
-            ? shortRoom(r.room)
-            : "อื่นๆ";
-        const roomNames = topRooms.slice();
-        if (
-          rows.some((r) => rk(r) === "อื่นๆ") &&
-          roomNames.indexOf("อื่นๆ") < 0
-        )
-          roomNames.push("อื่นๆ");
+        const roomNames = DASH_ROOMS.map((x) => x.name);
+        if (rows.some((r) => roomBucket(r) === "อื่นๆ")) roomNames.push("อื่นๆ");
+        const rk = roomBucket;
         const gOrder = countBy(rows, grp).map((e) => e[0]);
         barChart(
           "chGroupRoom",
@@ -1361,6 +1401,61 @@
         renderFree();
       });
 
+      /* ===== เลือก Zoom V-Con 1-3 → เติม HOST ID / Password / Link ให้อัตโนมัติ (WebEx กรอกเอง) ===== */
+      let ZOOM_PRESETS = {};
+      let APPLIED_ROOM = "";
+      function loadZoomPresets() {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (res && res.success) ZOOM_PRESETS = res.presets || {};
+          })
+          .withFailureHandler(function () {})
+          .getZoomPresets(TOKEN);
+      }
+      function applyZoomPreset(committed) {
+        const hint = document.getElementById("zoomPresetHint");
+        if (!ACTIVE_ROW || !hint) return;
+        const raw = document.getElementById("fMeetingRoom").value.trim();
+        const room = normZoomRoom(raw);
+        const f = {
+          host: document.getElementById("fHostId"),
+          pass: document.getElementById("fPassword"),
+          link: document.getElementById("fWebexLink"),
+        };
+        if (room) {
+          if (room === APPLIED_ROOM) return;
+          const prevPreset = ZOOM_PRESETS[APPLIED_ROOM];
+          APPLIED_ROOM = room;
+          const p = ZOOM_PRESETS[room];
+          if (!p) {
+            // ห้องนี้ยังไม่มีข้อมูล: ล้างค่าที่ระบบเติมไว้จากห้องก่อนหน้า (กันส่ง ID ผิดห้อง) ส่วนที่แอดมินแก้เองไม่แตะ
+            const cleared = prevPreset && f.host.value.trim() === (prevPreset.hostId || "") && f.pass.value.trim() === (prevPreset.password || "") && f.link.value.trim() === (prevPreset.webLink || "");
+            if (cleared) { f.host.value = ""; f.pass.value = ""; f.link.value = ""; }
+            hint.className = "field-hint";
+            hint.textContent = "ยังไม่มีข้อมูล HOST ID / Password / Link ของ " + room + " ในระบบ กรุณากรอกเอง";
+            return;
+          }
+          f.host.value = p.hostId || "";
+          f.pass.value = p.password || "";
+          f.link.value = p.webLink || "";
+          hint.className = "field-hint ok";
+          hint.textContent = "✓ เติม HOST ID / Password / Link ของ " + room + " ให้อัตโนมัติ (แก้ไขได้)";
+          return;
+        }
+        // เปลี่ยนจาก Zoom ไประบบอื่น (เช่น WebEx): ล้างเฉพาะค่าที่ยังเป็นค่าที่ระบบเติมไว้ ไม่แตะที่แอดมินแก้เอง
+        if (committed && raw && APPLIED_ROOM) {
+          const p = ZOOM_PRESETS[APPLIED_ROOM];
+          if (p && f.host.value.trim() === (p.hostId || "") && f.pass.value.trim() === (p.password || "") && f.link.value.trim() === (p.webLink || "")) {
+            f.host.value = "";
+            f.pass.value = "";
+            f.link.value = "";
+            hint.className = "field-hint";
+            hint.textContent = "ล้างข้อมูลของ " + APPLIED_ROOM + " แล้ว กรุณากรอกข้อมูลของระบบนี้เอง";
+          }
+          APPLIED_ROOM = "";
+        }
+      }
+
       // เตือนในหน้าจัดการ: ถ้าเลือก Zoom ห้องที่ถูกใช้แล้วในวันเดียวกัน (เตือนเฉยๆ ไม่บล็อกการบันทึก)
       function updateRoomConflict() {
         const el = document.getElementById("roomConflictHint");
@@ -1410,6 +1505,74 @@
         byId(id).addEventListener("change", renderDashboard),
       );
       byId("dashPrint").addEventListener("click", () => window.print());
+
+      /* ===== เรียงลำดับ + ค้นหาตามวันที่ (หน้ารายการคำขอ) ===== */
+      function dmyKey(s) {
+        const p = parseDmy(s);
+        return p ? p.y * 10000 + p.m * 100 + p.d : 0;
+      }
+      function timeMinutes(s) {
+        const m = String(s || "").match(/(\d{1,2})[:.](\d{2})/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : 99999;
+      }
+      function dateRangeText(r) {
+        return r.endDate && r.endDate !== r.meetingDate ? r.meetingDate + " - " + r.endDate : r.meetingDate;
+      }
+      function isHappeningToday(r) {
+        return rowDays(r).indexOf(todayLocalIso()) !== -1;
+      }
+      function sortRows(rows) {
+        const mode = CURRENT_FILTER.sort;
+        const n = new Date();
+        const tk = n.getFullYear() * 10000 + (n.getMonth() + 1) * 100 + n.getDate();
+        const st = (r) => dmyKey(r.meetingDate);
+        const en = (r) => dmyKey(r.endDate) || st(r);
+        const asc = (a, b) => st(a) - st(b) || timeMinutes(a.meetingTime) - timeMinutes(b.meetingTime);
+        const desc = (a, b) => st(b) - st(a) || timeMinutes(a.meetingTime) - timeMinutes(b.meetingTime);
+        if (mode === "submitted") return rows.slice().sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        if (mode === "new") return rows.slice().sort(desc);
+        if (mode === "old") return rows.slice().sort(asc);
+        // ค่าเริ่มต้น: วันนี้/ที่กำลังจะมาถึง เรียงใกล้สุดก่อน แล้วตามด้วยที่ผ่านไปแล้ว (ล่าสุดก่อน)
+        const valid = rows.filter((r) => st(r));
+        const none = rows.filter((r) => !st(r));
+        const up = valid.filter((r) => en(r) >= tk).sort(asc);
+        const past = valid.filter((r) => en(r) < tk).sort(desc);
+        return up.concat(past, none);
+      }
+      function normQ(d, m, y) {
+        if (y > 2400) y -= 543; // รองรับ พ.ศ.
+        if (m < 1 || m > 12 || d > 31) return null;
+        return { d: d, m: m, y: y };
+      }
+      function parseDateQuery(q) {
+        q = String(q || "").trim();
+        let m = q.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+        if (m) return normQ(+m[3], +m[2], +m[1]);
+        m = q.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
+        if (m) return normQ(+m[1], +m[2], +m[3]);
+        m = q.match(/^(\d{1,2})[\/.\-](\d{1,2})$/);
+        if (m) return normQ(+m[1], +m[2], 0);
+        m = q.match(/^(\d{1,2})[\/.\-](\d{4})$/);
+        if (m) return normQ(0, +m[1], +m[2]);
+        return null;
+      }
+      function dayMatchesQuery(iso, q) {
+        const p = iso.split("-").map(Number);
+        return (!q.y || p[0] === q.y) && (!q.d || p[2] === q.d) && p[1] === q.m;
+      }
+      byId("sortSel").addEventListener("change", function () {
+        CURRENT_FILTER.sort = this.value;
+        applyFilters();
+      });
+      byId("dateFilter").addEventListener("change", function () {
+        CURRENT_FILTER.date = this.value;
+        applyFilters();
+      });
+      byId("dateClear").addEventListener("click", function () {
+        byId("dateFilter").value = "";
+        CURRENT_FILTER.date = "";
+        applyFilters();
+      });
 
       let TOKEN = "";
       function storeToken(t) {

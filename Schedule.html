@@ -6,6 +6,7 @@
     <style>
       .table-wrap table { min-width: 760px; }
       tbody tr.today { background: var(--color-primary-soft); }
+      tbody tr.sep td { background: var(--color-bg); color: var(--color-text-muted); font-size: 12.5px; font-weight: 500; }
     </style>
   </head>
   <body>
@@ -13,12 +14,12 @@
       <div class="brand">
         <div class="brand-mark">ODPC8</div>
         <div class="brand-text">
-          <div class="title">ตารางการประชุม V-Con</div>
+          <div class="title">ตารางการประชุม</div>
           <div class="subtitle">สำนักงานป้องกันควบคุมโรคที่ 8 จังหวัดอุดรธานี</div>
         </div>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap">
-        <a class="topbar-link" href="<?= baseUrl ?>?page=form">แจ้งขอใช้ห้องประชุม V-Con</a>
+        <a class="topbar-link" href="<?= baseUrl ?>?page=form">แจ้งขอใช้ห้องประชุม</a>
         <a class="topbar-link" href="<?= baseUrl ?>?page=admin">สำหรับเจ้าหน้าที่</a>
       </div>
     </div>
@@ -26,8 +27,12 @@
     <div class="container wide">
       <div class="toolbar">
         <div class="filter-pills" id="scopePills"></div>
-        <input type="text" class="search-box" id="searchBox"
-          placeholder="ค้นหาชื่อการประชุม / กลุ่มงาน / ห้องประชุม" />
+        <div class="filter-row">
+          <input type="text" class="search-box" id="searchBox"
+            placeholder="ค้นหาชื่อการประชุม / กลุ่มงาน / ห้องประชุม / วันที่ (เช่น 14/12/2569)" />
+          <input type="date" id="dateFilter" style="width: auto" aria-label="เลือกวันที่ประชุม" />
+          <button type="button" class="btn-secondary" id="dateClear">ล้างวันที่</button>
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -49,7 +54,7 @@
         { key: "upcoming", label: "วันนี้และต่อจากนี้" },
         { key: "all", label: "ทั้งหมด" },
       ];
-      let ALL = [], scope = "upcoming", q = "";
+      let ALL = [], scope = "upcoming", q = "", dateSel = "";
 
       function esc(s) {
         return String(s || "").replace(/[&<>"']/g, (c) =>
@@ -64,6 +69,52 @@
         const p = iso.split("-");
         return p[2] + "/" + p[1] + "/" + (Number(p[0]) + 543);
       }
+      function pad2(n) { return (n < 10 ? "0" : "") + n; }
+      function isoDays(s, e) {
+        const a = s.split("-").map(Number), b = e.split("-").map(Number);
+        const cur = new Date(a[0], a[1] - 1, a[2]), end = new Date(b[0], b[1] - 1, b[2]);
+        const out = [];
+        for (let i = 0; i < 400 && cur <= end; i++) {
+          out.push(cur.getFullYear() + "-" + pad2(cur.getMonth() + 1) + "-" + pad2(cur.getDate()));
+          cur.setDate(cur.getDate() + 1);
+        }
+        return out;
+      }
+      function normQ(d, m, y) {
+        if (y > 2400) y -= 543; // รองรับ พ.ศ.
+        if (m < 1 || m > 12 || d > 31) return null;
+        return { d: d, m: m, y: y };
+      }
+      // พิมพ์เป็นวันที่ได้: 14/12/2569, 14/12/2026, 14/12, 12/2569, 2026-12-14
+      function parseDateQuery(s) {
+        s = String(s || "").trim();
+        let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+        if (m) return normQ(+m[3], +m[2], +m[1]);
+        m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})$/);
+        if (m) return normQ(+m[1], +m[2], +m[3]);
+        m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})$/);
+        if (m) return normQ(+m[1], +m[2], 0);
+        m = s.match(/^(\d{1,2})[\/.\-](\d{4})$/);
+        if (m) return normQ(0, +m[1], +m[2]);
+        return null;
+      }
+      function dayMatchesQuery(iso, qq) {
+        const p = iso.split("-").map(Number);
+        return (!qq.y || p[0] === qq.y) && (!qq.d || p[2] === qq.d) && p[1] === qq.m;
+      }
+      function timeMin(s) {
+        const m = String(s || "").match(/(\d{1,2})[:.](\d{2})/);
+        return m ? Number(m[1]) * 60 + Number(m[2]) : 99999;
+      }
+      // วันนี้/กำลังจะมาถึงขึ้นก่อน (ใกล้สุดก่อน) แล้วตามด้วยที่ผ่านไปแล้ว (ล่าสุดก่อน)
+      function sortCurrentFirst(rows, t) {
+        const asc = (a, b) => (a.startIso < b.startIso ? -1 : a.startIso > b.startIso ? 1 : timeMin(a.meetingTime) - timeMin(b.meetingTime));
+        const desc = (a, b) => (a.startIso < b.startIso ? 1 : a.startIso > b.startIso ? -1 : timeMin(a.meetingTime) - timeMin(b.meetingTime));
+        return {
+          up: rows.filter((r) => r.endIso >= t).sort(asc),
+          past: rows.filter((r) => r.endIso < t).sort(desc),
+        };
+      }
       function renderPills() {
         const el = document.getElementById("scopePills");
         el.innerHTML = SCOPES.map((s) =>
@@ -72,27 +123,44 @@
           scope = b.dataset.k; render();
         }));
       }
-      function render() {
-        renderPills();
-        const t = todayIso();
-        let rows = ALL;
-        if (scope === "upcoming") rows = rows.filter((r) => r.endIso >= t);
-        if (q) rows = rows.filter((r) =>
-          (r.title + " " + r.group + " " + r.room).toLowerCase().indexOf(q) !== -1);
-        document.getElementById("emptyState").classList.toggle("hidden", rows.length > 0);
-        document.getElementById("rows").innerHTML = rows.map((r) => {
-          const date = r.startIso === r.endIso ? thDate(r.startIso) : thDate(r.startIso) + " - " + thDate(r.endIso);
-          const isToday = r.startIso <= t && t <= r.endIso;
-          const cls = r.bookingStatus === "อนุมัติ" ? "approved" : "pending";
-          return `<tr class="${isToday ? "today" : ""}">
+      function rowHtml(r, t) {
+        const date = r.startIso === r.endIso ? thDate(r.startIso) : thDate(r.startIso) + " - " + thDate(r.endIso);
+        const isToday = r.startIso <= t && t <= r.endIso;
+        const cls = r.bookingStatus === "อนุมัติ" ? "approved" : "pending";
+        return `<tr class="${isToday ? "today" : ""}">
             <td>${esc(date)}${isToday ? ' <span class="badge approved">วันนี้</span>' : ""}</td>
             <td>${esc(r.meetingTime)}</td><td>${esc(r.title)}</td><td>${esc(r.group)}</td>
             <td>${esc(r.room)}</td><td>${esc(r.meetingRoom) || "-"}</td>
             <td><span class="badge ${cls}">${esc(r.bookingStatus)}</span></td></tr>`;
-        }).join("");
+      }
+      function render() {
+        renderPills();
+        const t = todayIso();
+        const qd = parseDateQuery(q);
+        const byDate = !!(dateSel || qd); // ค้นหาตามวันที่: ค้นทุกรายการ ไม่จำกัดเฉพาะ "วันนี้และต่อจากนี้"
+        let rows = ALL;
+        if (scope === "upcoming" && !byDate) rows = rows.filter((r) => r.endIso >= t);
+        if (dateSel) rows = rows.filter((r) => r.startIso <= dateSel && dateSel <= r.endIso);
+        if (q) {
+          rows = qd
+            ? rows.filter((r) => isoDays(r.startIso, r.endIso).some((d) => dayMatchesQuery(d, qd)))
+            : rows.filter((r) => (r.title + " " + r.group + " " + r.room).toLowerCase().indexOf(q) !== -1);
+        }
+        const g = sortCurrentFirst(rows, t);
+        document.getElementById("emptyState").classList.toggle("hidden", rows.length > 0);
+        let html = g.up.map((r) => rowHtml(r, t)).join("");
+        if (g.up.length && g.past.length) html += '<tr class="sep"><td colspan="7">การประชุมที่ผ่านมาแล้ว</td></tr>';
+        html += g.past.map((r) => rowHtml(r, t)).join("");
+        document.getElementById("rows").innerHTML = html;
       }
       document.getElementById("searchBox").addEventListener("input", function () {
         q = this.value.trim().toLowerCase(); render();
+      });
+      document.getElementById("dateFilter").addEventListener("change", function () {
+        dateSel = this.value; render();
+      });
+      document.getElementById("dateClear").addEventListener("click", function () {
+        document.getElementById("dateFilter").value = ""; dateSel = ""; render();
       });
       renderPills();
       google.script.run

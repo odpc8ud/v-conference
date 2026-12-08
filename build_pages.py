@@ -4,7 +4,10 @@
 import datetime, json, pathlib, re, shutil
 
 ROOT = pathlib.Path(__file__).resolve().parent
-cfg = json.loads((ROOT / "site.config.json").read_text(encoding="utf-8"))
+# รองรับทั้ง site.config.json และ site_config.json (บางระบบอัปโหลดแล้วเปลี่ยนจุดเป็น _)
+CFG_FILE = next((ROOT / n for n in ("site.config.json", "site_config.json") if (ROOT / n).exists()), None)
+assert CFG_FILE, "ไม่พบ site.config.json ใน repo"
+cfg = json.loads(CFG_FILE.read_text(encoding="utf-8"))
 GAS_URL = cfg["gasUrl"]
 ROOM_LINK = cfg.get("roomBookingLink", "")
 assert GAS_URL.startswith("https://script.google.com/") and GAS_URL.endswith("/exec") and "ใส่" not in GAS_URL, \

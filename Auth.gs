@@ -16,6 +16,19 @@ function hashPassword_(salt, password) {
   return bytes.map(b => ("0" + (b & 0xff).toString(16)).slice(-2)).join("");
 }
 
+// แฮชแบบเสริมความแข็งแรง (v2): SHA-256 วนซ้ำหลายรอบ ทำให้เดารหัสด้วยการลองสุ่มช้าลง
+const HASH_ROUNDS = 1000;
+function hashPasswordV2_(salt, password) {
+  let h = hashPassword_(salt, password);
+  for (let i = 1; i < HASH_ROUNDS; i++) h = hashPassword_(salt, h + ":" + password);
+  return h;
+}
+
+function verifyPassword_(user, password) {
+  if (user.v === 2) return user.hash === hashPasswordV2_(user.salt, password);
+  return user.hash === hashPassword_(user.salt, password); // บัญชีเดิม (v1) ยังล็อกอินได้ แล้วจะอัปเกรดอัตโนมัติ
+}
+
 function getAdminUsers_() {
   const raw = PropertiesService.getScriptProperties().getProperty("ADMIN_USERS");
   return raw ? JSON.parse(raw) : {};
@@ -29,7 +42,7 @@ function setAdminUser() {
   }
   const users = getAdminUsers_();
   const salt = Utilities.getUuid();
-  users[USERNAME.trim().toLowerCase()] = { salt: salt, hash: hashPassword_(salt, PASSWORD) };
+  users[USERNAME.trim().toLowerCase()] = { salt: salt, hash: hashPasswordV2_(salt, PASSWORD), v: 2 };
   PropertiesService.getScriptProperties().setProperty("ADMIN_USERS", JSON.stringify(users));
   Logger.log("บันทึกผู้ใช้ \"" + USERNAME + "\" แล้ว — อย่าลืมลบรหัสผ่านออกจากโค้ด");
 }
@@ -44,12 +57,18 @@ function adminLogin(username, password) {
     if (fails >= MAX_LOGIN_FAILS) {
       return { success: false, message: "ใส่รหัสผิดหลายครั้งเกินไป กรุณารอ 10 นาทีแล้วลองใหม่" };
     }
-    const user = getAdminUsers_()[username];
-    if (!user || user.hash !== hashPassword_(user.salt, password)) {
+    const users = getAdminUsers_();
+    const user = users[username];
+    if (!user || !verifyPassword_(user, password)) {
       cache.put(failKey, String(fails + 1), LOGIN_LOCK_SEC);
       return { success: false, message: "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง" };
     }
     cache.remove(failKey);
+    if (user.v !== 2) { // อัปเกรดบัญชีเก่าเป็นแฮช v2 หลังล็อกอินสำเร็จ
+      const salt = Utilities.getUuid();
+      users[username] = { salt: salt, hash: hashPasswordV2_(salt, password), v: 2 };
+      PropertiesService.getScriptProperties().setProperty("ADMIN_USERS", JSON.stringify(users));
+    }
     const token = Utilities.getUuid() + Utilities.getUuid();
     cache.put("sess:" + token, username, SESSION_TTL_SEC);
     return { success: true, token: token, username: username };

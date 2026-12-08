@@ -143,7 +143,8 @@ function getApiFunctions_() {
     saveBookingInfo: saveBookingInfo,
     adminLogin: adminLogin,
     adminLogout: adminLogout,
-    getPublicSchedule: getPublicSchedule
+    getPublicSchedule: getPublicSchedule,
+    getZoomPresets: getZoomPresets
   };
 }
 
@@ -153,7 +154,10 @@ function doPost(e) {
 
     // webhook จาก LINE (ไม่ใช่การเรียกจากหน้าเว็บ) — ใช้หา groupId/userId เท่านั้น ดูฟังก์ชัน handleLineWebhook_
     if (req.events) {
-      handleLineWebhook_(req);
+      // ปิดไว้เป็นค่าเริ่มต้น (ไม่มีการตรวจลายเซ็น) เปิดชั่วคราวเฉพาะตอนหา groupId ด้วย Script Property LINE_WEBHOOK_ENABLED = true
+      if (PropertiesService.getScriptProperties().getProperty("LINE_WEBHOOK_ENABLED") === "true") {
+        handleLineWebhook_(req);
+      }
       return jsonOut_({ ok: true });
     }
 
@@ -187,7 +191,17 @@ function getHeaderMap_(sheet) {
     if (h === null || h === undefined || h === "") return;
     map[String(h).trim()] = i; // 0-based column index, key = header ตัด whitespace หัวท้าย
   });
+  // รองรับทั้ง "WebLink" และ "Web Link" (มีช่องว่าง) ให้ใช้ชื่อ "WebLink" ในโค้ดได้เสมอ
+  if (map["WebLink"] === undefined && map["Web Link"] !== undefined) map["WebLink"] = map["Web Link"];
   return { headers, map };
+}
+
+// แปลง "yyyy-mm-dd" เป็นวันที่ 00:00 ตามเขตเวลาของสคริปต์ (ไม่ใช้ new Date(string) ที่ตีความเป็น UTC) — ไม่ถูกต้องคืน null
+function parseLocalDate_(s) {
+  const m = String(s || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return isNaN(d.getTime()) || d.getMonth() !== Number(m[2]) - 1 ? null : d;
 }
 
 function toBuddhistDateString_(dateValue) {
@@ -402,9 +416,9 @@ function submitRequest(payload) {
     let roomText = payload.room;
     if (payload.room === "อื่นๆ" && payload.roomOther) roomText = payload.roomOther;
 
-    const meetingDate = new Date(payload.meetingDate);
-    const endDate = new Date(payload.endDate);
-    if (isNaN(meetingDate.getTime()) || isNaN(endDate.getTime())) {
+    const meetingDate = parseLocalDate_(payload.meetingDate);
+    const endDate = parseLocalDate_(payload.endDate);
+    if (!meetingDate || !endDate) {
       return { success: false, message: "รูปแบบวันที่ไม่ถูกต้อง" };
     }
 
@@ -452,7 +466,13 @@ function submitRequest(payload) {
       }
     });
 
-    sheet.appendRow(newRow);
+    const lock = LockService.getScriptLock();
+    lock.waitLock(15000); // กันหลายคนส่งพร้อมกันแล้วเขียนทับ/สลับแถว
+    try {
+      sheet.appendRow(newRow);
+    } finally {
+      lock.releaseLock();
+    }
 
     try {
       sendNotification_(formatNewRequestMessage_({
@@ -545,7 +565,10 @@ function saveBookingInfo(token, rowNumber, timestampIso, fields) {
   if (!getSessionUser_(token)) {
     return { success: false, expired: true, message: "เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่" };
   }
+  let lock = null;
   try {
+    lock = LockService.getScriptLock();
+    lock.waitLock(15000); // กันแอดมินหลายคนบันทึกพร้อมกัน
     const sheet = getSheet_();
     const { map } = getHeaderMap_(sheet);
 
@@ -571,6 +594,10 @@ function saveBookingInfo(token, rowNumber, timestampIso, fields) {
       if (idx === undefined) return; // ชื่อ header นี้หาไม่เจอในชีต ข้ามไปเงียบๆ
       sheet.getRange(rowNumber, idx + 1).setValue(updates[name]);
     });
+
+    SpreadsheetApp.flush();
+    lock.releaseLock(); // ปล่อยล็อกก่อนส่งอีเมล (ช้า) เพื่อไม่ให้คนอื่นรอ
+    lock = null;
 
     let emailNote = "";
     if (fields.sendEmail) {
@@ -619,7 +646,90 @@ function saveBookingInfo(token, rowNumber, timestampIso, fields) {
   } catch (err) {
     Logger.log(`saveBookingInfo error: ${err}`);
     return { success: false, message: "เกิดข้อผิดพลาด กรุณาลองใหม่อีกครั้ง" };
+  } finally {
+    if (lock) { try { lock.releaseLock(); } catch (e) {} }
   }
+}
+
+// escape ค่าที่ผู้ใช้กรอก ก่อนใส่ลงอีเมล HTML กัน HTML injection
+function escapeHtml_(v) {
+  return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// ======= ข้อมูล Zoom ที่กำหนดไว้ล่วงหน้า (HOST ID / Password / Link ของ Zoom V-Con 1-3) =======
+// หน้าจัดการจะเติมให้อัตโนมัติเมื่อเลือก Meeting Room เป็น Zoom V-Con 1/2/3 (WebEx ยังกรอกเองเหมือนเดิม)
+// ที่มาของข้อมูล (เรียงตามลำดับความสำคัญ):
+//   1) Script Property "ZOOM_PRESETS" (ตั้งด้วยฟังก์ชัน setZoomRoomPreset ด้านล่าง)
+//   2) ถ้ายังไม่ได้ตั้ง → ดึงจากรายการล่าสุดในชีตที่ใช้ห้องนั้นและมี HOST ID แล้ว
+// ข้อมูลนี้ส่งให้เฉพาะ session ที่ล็อกอินแล้ว และห้ามใส่รหัสจริงลงใน Admin.html / GitHub
+const ZOOM_ROOM_NAMES = ["Zoom V-Con 1", "Zoom V-Con 2", "Zoom V-Con 3"];
+
+function normZoomRoom_(s) {
+  const m = String(s || "").match(/v-?\s*con\s*(\d)/i);
+  if (!m) return "";
+  const name = "Zoom V-Con " + m[1];
+  return ZOOM_ROOM_NAMES.indexOf(name) >= 0 ? name : "";
+}
+
+function getZoomPresets(token) {
+  if (!getSessionUser_(token)) return { success: false, expired: true };
+  try {
+    const presets = {};
+    let saved = {};
+    try {
+      const raw = PropertiesService.getScriptProperties().getProperty("ZOOM_PRESETS");
+      saved = raw ? JSON.parse(raw) : {};
+    } catch (e) { saved = {}; }
+    ZOOM_ROOM_NAMES.forEach((n) => {
+      const p = saved[n];
+      if (p && (p.hostId || p.password || p.webLink)) {
+        presets[n] = { hostId: p.hostId || "", password: p.password || "", webLink: p.webLink || "", source: "saved" };
+      }
+    });
+
+    if (ZOOM_ROOM_NAMES.some((n) => !presets[n])) {
+      const sheet = getSheet_();
+      const { map } = getHeaderMap_(sheet);
+      const data = sheet.getDataRange().getValues();
+      for (let i = data.length - 1; i >= 1 && ZOOM_ROOM_NAMES.some((n) => !presets[n]); i--) {
+        const row = data[i];
+        const get = (name) => (map[name] === undefined ? "" : row[map[name]]);
+        const room = normZoomRoom_(get(MEETING_ROOM_HEADER));
+        if (!room || presets[room]) continue;
+        const hostId = String(get("HOST ID") || "").trim();
+        if (!hostId) continue;
+        presets[room] = {
+          hostId: hostId,
+          password: String(get("Password HOST ID") || "").trim(),
+          webLink: String(get("WebLink") || "").trim(),
+          source: "sheet"
+        };
+      }
+    }
+    return { success: true, presets: presets };
+  } catch (err) {
+    Logger.log("getZoomPresets error: " + err);
+    return { success: false, message: "โหลดข้อมูล Zoom ไม่สำเร็จ" };
+  }
+}
+
+// ตั้งค่า Zoom ของแต่ละห้อง (ทำทีละห้อง): แก้ค่า 4 ตัวด้านล่าง > เลือกฟังก์ชันนี้ > Run > แล้วลบรหัสผ่านออกจากโค้ดทันที
+// (ฟังก์ชันนี้ห้ามเพิ่มเข้า getApiFunctions_)
+function setZoomRoomPreset() {
+  const ROOM = "Zoom V-Con 1";   // Zoom V-Con 1 / Zoom V-Con 2 / Zoom V-Con 3
+  const HOST_ID = "";            // เช่น 234 129 3946
+  const PASSWORD = "";
+  const WEB_LINK = "";           // ลิงก์เข้าประชุมของห้องนี้
+  if (ZOOM_ROOM_NAMES.indexOf(ROOM) < 0 || !HOST_ID) {
+    throw new Error("กรุณาตั้ง ROOM (Zoom V-Con 1-3) และ HOST_ID ก่อนรัน");
+  }
+  const props = PropertiesService.getScriptProperties();
+  let saved = {};
+  try { saved = JSON.parse(props.getProperty("ZOOM_PRESETS") || "{}"); } catch (e) { saved = {}; }
+  saved[ROOM] = { hostId: HOST_ID, password: PASSWORD, webLink: WEB_LINK };
+  props.setProperty("ZOOM_PRESETS", JSON.stringify(saved));
+  Logger.log("บันทึกข้อมูล " + ROOM + " แล้ว — อย่าลืมลบรหัสผ่านออกจากโค้ด");
 }
 
 // ส่งอีเมลแจ้งผู้ขอใช้งานเมื่อแอดมินกรอก HOST ID/Password/Link เสร็จแล้ว
@@ -647,7 +757,7 @@ function sendBookingEmail_(toEmail, info) {
   const tableRows = rows.map(([label, value]) => `
     <tr>
       <td style="padding:6px 12px;color:#5b6b68;border-bottom:1px solid #dde6e4;white-space:nowrap;">${label}</td>
-      <td style="padding:6px 12px;border-bottom:1px solid #dde6e4;">${value}</td>
+      <td style="padding:6px 12px;border-bottom:1px solid #dde6e4;">${escapeHtml_(value)}</td>
     </tr>
   `).join("");
 
@@ -657,7 +767,7 @@ function sendBookingEmail_(toEmail, info) {
         <strong>ODPC8 - ผลการขอใช้ห้องประชุม</strong>
       </div>
       <div style="border:1px solid #dde6e4;border-top:none;padding:20px;border-radius:0 0 10px 10px;">
-        <p>เรียนคุณ ${info.requester},</p>
+        <p>เรียนคุณ ${escapeHtml_(info.requester)},</p>
         ${statusLine}
         <table style="width:100%;border-collapse:collapse;font-size:14px;margin-top:8px;">${tableRows}</table>
         <p style="color:#5b6b68;font-size:12.5px;margin-top:16px;">อีเมลนี้ส่งโดยระบบอัตโนมัติ หากมีข้อสงสัยกรุณาติดต่อทีม IT ของ ODPC8</p>
@@ -757,7 +867,11 @@ function sendMeetingReminderCore_(reminderMode) {
 
 function mapRowToObject_(header, row) {
   let obj = {};
-  header.forEach((key, i) => obj[key] = row[i]);
+  header.forEach((key, i) => {
+    const k = String(key === null || key === undefined ? "" : key).trim(); // ตัดช่องว่างหัวท้ายชื่อคอลัมน์
+    if (k) obj[k] = row[i];
+  });
+  if (obj["WebLink"] === undefined && obj["Web Link"] !== undefined) obj["WebLink"] = obj["Web Link"];
   return obj;
 }
 
