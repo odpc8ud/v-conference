@@ -155,6 +155,7 @@
       .fs-room small { font-size: 12px; line-height: 1.4; }
       .fs-room.free { background: var(--color-success-bg); border-color: #bfe0cd; color: var(--color-success); }
       .fs-room.busy { background: var(--color-danger-bg); border-color: #efc4c0; color: var(--color-danger); }
+      .fs-room.part { background: var(--color-pending-bg); border-color: #ecd5a8; color: var(--color-pending); }
       .fs-note { margin-top: 12px; font-size: 13px; color: var(--color-pending); background: var(--color-pending-bg); border-radius: var(--radius-sm); padding: 8px 12px; }
       .free-month-nav { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 10px; }
       .free-month-nav strong { min-width: 150px; text-align: center; font-size: 16px; }
@@ -162,6 +163,13 @@
       #freeTable tbody tr { cursor: pointer; }
       #freeTable td.free { background: var(--color-success-bg); color: var(--color-success); font-weight: 500; }
       #freeTable td.busy { background: var(--color-danger-bg); color: var(--color-danger); }
+      #freeTable td.part { background: var(--color-pending-bg); color: var(--color-pending); }
+      #freeTable td.zs { padding: 0; }
+      #freeTable .slot { padding: 8px 12px; border-bottom: 1px dashed var(--color-border); }
+      #freeTable .slot:last-child { border-bottom: none; }
+      #freeTable .slot.free { background: var(--color-success-bg); color: var(--color-success); font-weight: 500; }
+      #freeTable .slot.busy { background: var(--color-danger-bg); color: var(--color-danger); }
+      #freeTable .slot .sl { display: inline-block; min-width: 34px; font-size: 11.5px; font-weight: 600; opacity: 0.85; }
       #freeTable .fb-title { font-size: 12.5px; font-weight: 500; }
       #freeTable .fb-time { font-size: 11.5px; opacity: 0.85; }
       #freeTable tr.wk td:first-child { color: var(--color-text-muted); }
@@ -282,8 +290,8 @@
             <div>
               <h2>ตรวจสอบห้องออนไลน์ว่าง</h2>
               <div class="field-hint">
-                Zoom มี 3 ห้อง (Host ID คงที่) ใช้ซ้ำในวันเดียวกันไม่ได้ •
-                WebEx สร้างลิงก์ใหม่ทุกครั้ง จึงไม่จำกัดห้อง
+                Zoom มี 3 ห้อง (Host ID คงที่) แบ่งเป็นช่วงเช้า (ก่อน 12.00 น.) และช่วงบ่าย (หลัง 12.00 น.) ห้องเดียวกันใช้ซ้ำในช่วงเดียวกันไม่ได้ •
+                WebEx มี 2 Host ใช้พร้อมกันได้ไม่เกิน 2 การประชุมในช่วงเวลาเดียวกัน
               </div>
             </div>
             <div class="free-controls">
@@ -306,14 +314,17 @@
                   <th>Zoom V-Con 1</th>
                   <th>Zoom V-Con 2</th>
                   <th>Zoom V-Con 3</th>
-                  <th>ห้อง Zoom ว่าง</th>
+                  <th>Zoom ว่าง (เช้า / บ่าย)</th>
+                  <th>WebEx (2 Host)</th>
                 </tr>
               </thead>
               <tbody id="freeRows"></tbody>
             </table>
           </div>
           <div class="field-hint" style="margin-top: 8px">
-            นับเฉพาะรายการที่ระบุ Meeting Room แล้ว และไม่ใช่ "ไม่อนุมัติ"/"ยกเลิก" • คลิกแถวเพื่อดูรายละเอียดของวันนั้น
+            นับเฉพาะรายการที่ระบุ Meeting Room แล้ว และไม่ใช่ "ไม่อนุมัติ"/"ยกเลิก" • คลิกแถวเพื่อดูรายละเอียดของวันนั้น<br />
+            Zoom: ประชุมที่คาบเกี่ยวทั้งสองช่วง (เช่น 08.30-16.30) หรือระบุเวลาไม่ครบ จะนับว่าใช้ทั้งเช้าและบ่าย<br />
+            WebEx: นับรายการที่ Meeting Room เป็น Webex และเวลาซ้อนกัน แสดง "ว่าง n/2" = Host ที่ยังว่างในช่วงที่แน่นที่สุดของวัน (ถ้าระบุเวลาไม่ครบ ถือว่าใช้ทั้งวัน)
           </div>
         </div>
 
@@ -957,14 +968,14 @@
         return t;
       }
       // ห้องประชุมที่แสดงในแดชบอร์ด (ที่เหลือรวมเป็น "อื่นๆ") — แก้ที่นี่ที่เดียว
-      // match = ข้อความที่ใช้จับคู่กับช่อง "สถานที่จัดประชุม" (รวมชื่อที่พิมพ์ต่างกัน เช่น ลำโขง/ลำโขง)
+      // match = ข้อความที่ใช้จับคู่กับช่อง "สถานที่จัดประชุม" (รวมชื่อที่พิมพ์ต่างกัน เช่น สำโขง/ลำโขง)
       const DASH_ROOMS = [
         { name: "ห้องประชุมภูผานาคี", match: /ภูผานาคี/ },
         { name: "ห้องประชุมมงกุฎอีสาน", match: /มงกุฎ/ },
         { name: "ห้องประชุมเจ้าหน้าที่", match: /เจ้าหน้าที่/ },
-        { name: "ห้องประชุมลำโขงนาคา", match: /โขงนาคา/ },
+        { name: "ห้องประชุมสำโขงนาคา", match: /โขงนาคา/ },
         // ถ้าต้องการแสดงห้องศูนย์ EOC แยก ให้เอา // ข้างหน้าบรรทัดนี้ออก
-        { name: "ห้องประชุมศูนย์ EOC", match: /EOC/i },
+        // { name: "ห้องประชุมศูนย์ EOC", match: /EOC/i },
       ];
       function roomBucket(r) {
         const s = String((r && r.room) || "");
@@ -1256,8 +1267,10 @@
         );
       }
 
-      /* ===== ตรวจสอบห้องออนไลน์ว่าง: Zoom 3 ห้อง ใช้ Host ID ซ้ำในวันเดียวกันไม่ได้ ===== */
+      /* ===== ตรวจสอบห้องออนไลน์ว่าง: Zoom 3 ห้อง แบ่งใช้เป็นช่วงเช้า/บ่าย (ห้องเดียวกันซ้ำในช่วงเดียวกันไม่ได้) ===== */
       const ZOOM_ROOMS = ["Zoom V-Con 1", "Zoom V-Con 2", "Zoom V-Con 3"];
+      const ZOOM_SPLIT_MIN = 12 * 60; // เช้า = ก่อน 12.00 น. / บ่าย = หลัง 12.00 น. (แก้เวลาตัดช่วงได้ที่นี่)
+      const ZOOM_SLOTS = [{ key: "am", label: "เช้า" }, { key: "pm", label: "บ่าย" }];
       const MONTHS_FULL_TH = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
       const DOW_SHORT_TH = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
       const DOW_FULL_TH = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
@@ -1293,16 +1306,27 @@
         }
         return out;
       }
-      // { "yyyy-mm-dd|Zoom V-Con 1": [แถวที่ใช้ห้องนี้ในวันนั้น] }
+      // ช่วงของวันที่ประชุมนี้ใช้: ["am"], ["pm"] หรือทั้งคู่ (คาบเกี่ยว/ไม่ระบุเวลา = ทั้งคู่)
+      function zoomSlots(r) {
+        const t = timeRange(r.meetingTime);
+        const out = [];
+        if (t[0] < ZOOM_SPLIT_MIN) out.push("am");
+        if (t[1] > ZOOM_SPLIT_MIN) out.push("pm");
+        return out;
+      }
+      // { "yyyy-mm-dd|Zoom V-Con 1|am": [แถวที่ใช้ห้องนี้ในช่วงนั้น] }
       function buildZoomOccupancy() {
         const occ = {};
         ALL_ROWS.forEach((r) => {
           if (!isActiveBooking(r)) return;
           const room = normZoomRoom(r.meetingRoom);
           if (!room) return;
+          const slots = zoomSlots(r);
           rowDays(r).forEach((day) => {
-            const k = day + "|" + room;
-            (occ[k] = occ[k] || []).push(r);
+            slots.forEach((sl) => {
+              const k = day + "|" + room + "|" + sl;
+              (occ[k] = occ[k] || []).push(r);
+            });
           });
         });
         return occ;
@@ -1320,25 +1344,84 @@
         });
         return un;
       }
+      /* ===== WebEx: มี 2 Host ใช้พร้อมกันได้ไม่เกิน 2 การประชุมในช่วงเวลาเดียวกัน ===== */
+      const WEBEX_HOSTS = 2; // จำนวน Host ของ WebEx (แก้ที่นี่ที่เดียว)
+      function isWebexRoom(s) {
+        return /webex/i.test(String(s || ""));
+      }
+      // "09.00 - 12.00" → [540, 720] ; ระบุเวลาไม่ครบ/อ่านไม่ได้ → ทั้งวัน [0, 1440] (กันไว้ก่อน)
+      function timeRange(s) {
+        const t = [];
+        const re = /(\d{1,2})[:.](\d{2})/g;
+        let m;
+        while ((m = re.exec(String(s || "")))) t.push(Number(m[1]) * 60 + Number(m[2]));
+        return t.length >= 2 && t[1] > t[0] ? [t[0], t[1]] : [0, 1440];
+      }
+      function rangesOverlap(a, b) {
+        return a[0] < b[1] && b[0] < a[1];
+      }
+      // จำนวนการประชุมที่ซ้อนกันสูงสุด ณ ช่วงเวลาใดช่วงหนึ่ง
+      function peakConcurrent(rows) {
+        const iv = rows.map((r) => timeRange(r.meetingTime));
+        let peak = 0;
+        iv.forEach((a) => {
+          const n = iv.filter((b) => b[0] <= a[0] && a[0] < b[1]).length;
+          if (n > peak) peak = n;
+        });
+        return peak;
+      }
+      // { "yyyy-mm-dd": [แถว WebEx ที่ใช้ในวันนั้น] }
+      function buildWebexOccupancy() {
+        const occ = {};
+        ALL_ROWS.forEach((r) => {
+          if (!isActiveBooking(r) || !isWebexRoom(r.meetingRoom)) return;
+          rowDays(r).forEach((day) => (occ[day] = occ[day] || []).push(r));
+        });
+        return occ;
+      }
+      function webexState(rows) {
+        const peak = peakConcurrent(rows);
+        const free = Math.max(0, WEBEX_HOSTS - peak);
+        const cls = free === 0 ? "busy" : peak > 0 ? "part" : "free";
+        const label = (free === 0 ? "เต็ม" : "ว่าง") + " " + free + "/" + WEBEX_HOSTS + " Host";
+        return { peak: peak, free: free, cls: cls, label: label };
+      }
       function busyLabel(r) {
         return escapeHtml(trunc(r.title, 60)) + (r.meetingTime ? " (" + escapeHtml(r.meetingTime) + ")" : "");
       }
 
-      function renderFreeSummary(occ, un) {
+      function renderFreeSummary(occ, wocc, un) {
         const iso = FREE.sel;
         const p = iso.split("-").map(Number);
         const dow = new Date(p[0], p[1] - 1, p[2]).getDay();
         const head = "วัน" + DOW_FULL_TH[dow] + "ที่ " + p[2] + " " + MONTHS_FULL_TH[p[1] - 1] + " " + (p[0] + 543);
-        const freeRooms = ZOOM_ROOMS.filter((r) => !(occ[iso + "|" + r] || []).length);
-        const verdict = freeRooms.length
-          ? `<div class="fs-verdict ok">ว่าง ${freeRooms.length} จาก 3 ห้อง: ${freeRooms.join(", ")}</div>`
-          : `<div class="fs-verdict bad">ไม่มีห้อง Zoom ว่างในวันนี้ — ใช้ WebEx แทนได้ (สร้างลิงก์ใหม่ทุกครั้ง)</div>`;
+        const slotRows = (room, sl) => occ[iso + "|" + room + "|" + sl] || [];
+        const freeAm = ZOOM_ROOMS.filter((r) => !slotRows(r, "am").length);
+        const freePm = ZOOM_ROOMS.filter((r) => !slotRows(r, "pm").length);
+        const zoomTxt = "Zoom ว่าง เช้า " + freeAm.length + "/3 ห้อง • บ่าย " + freePm.length + "/3 ห้อง";
+        const wrows = wocc[iso] || [];
+        const ws = webexState(wrows);
+        const wtxt = ws.free > 0 ? "WebEx ว่าง " + ws.free + "/" + WEBEX_HOSTS + " Host" : "WebEx เต็ม " + WEBEX_HOSTS + " Host ในบางช่วงเวลา";
+        let verdict;
+        if (freeAm.length || freePm.length) {
+          verdict = `<div class="fs-verdict ok">${zoomTxt} • ${wtxt}</div>`;
+        } else if (ws.free > 0) {
+          verdict = `<div class="fs-verdict bad">ไม่มีห้อง Zoom ว่างทั้งเช้าและบ่าย — ใช้ WebEx แทนได้ (${wtxt})</div>`;
+        } else {
+          verdict = `<div class="fs-verdict bad">ไม่มีห้อง Zoom ว่างทั้งเช้าและบ่าย และ ${wtxt}</div>`;
+        }
         const cards = ZOOM_ROOMS.map((r) => {
-          const rows = occ[iso + "|" + r] || [];
-          return rows.length
-            ? `<div class="fs-room busy"><b>${r}</b><span>ไม่ว่าง</span><small>${rows.map(busyLabel).join("<br>")}</small></div>`
-            : `<div class="fs-room free"><b>${r}</b><span>ว่าง</span></div>`;
-        }).join("");
+          const busyN = ZOOM_SLOTS.filter((x) => slotRows(r, x.key).length).length;
+          const cls = busyN === 0 ? "free" : busyN === ZOOM_SLOTS.length ? "busy" : "part";
+          const lines = ZOOM_SLOTS.map((x) => {
+            const rows = slotRows(r, x.key);
+            return rows.length
+              ? `<span>${x.label}: ไม่ว่าง</span><small>${rows.map(busyLabel).join("<br>")}</small>`
+              : `<span>${x.label}: ว่าง</span>`;
+          }).join("");
+          return `<div class="fs-room ${cls}"><b>${r}</b>${lines}</div>`;
+        }).join("") +
+          `<div class="fs-room ${ws.cls}"><b>WebEx (${WEBEX_HOSTS} Host)</b><span>${ws.label}</span>${wrows.length ? "<small>" + wrows.map(busyLabel).join("<br>") + "</small>" : ""}</div>`;
         const pend = un[iso] || [];
         const note = pend.length
           ? `<div class="fs-note">มีคำขอ ID ที่ยังไม่ได้ระบุ Meeting Room ในวันนี้ ${pend.length} รายการ (ยังไม่นับเป็นห้องที่ถูกใช้): ${pend.map((r) => escapeHtml(trunc(r.title, 40))).join(" | ")}</div>`
@@ -1353,8 +1436,9 @@
         byId("freeDate").value = FREE.sel;
 
         const occ = buildZoomOccupancy();
+        const wocc = buildWebexOccupancy();
         const un = buildUnassigned();
-        renderFreeSummary(occ, un);
+        renderFreeSummary(occ, wocc, un);
 
         byId("freeMonthLabel").textContent = MONTHS_FULL_TH[FREE.m - 1] + " " + (FREE.y + 543);
         const today = todayLocalIso();
@@ -1368,15 +1452,25 @@
           if (iso < today) cls.push("past");
           if (iso === today) cls.push("today");
           if (iso === FREE.sel) cls.push("sel");
-          let freeCount = 0;
+          const freeBy = { am: 0, pm: 0 };
           const cells = ZOOM_ROOMS.map((room) => {
-            const rows = occ[iso + "|" + room] || [];
-            if (!rows.length) { freeCount++; return '<td class="free">ว่าง</td>'; }
-            return '<td class="busy">' + rows.map((r) =>
-              `<div class="fb-title">${escapeHtml(trunc(r.title, 40))}</div><div class="fb-time">${escapeHtml(r.meetingTime || "")}</div>`
-            ).join("") + "</td>";
+            const inner = ZOOM_SLOTS.map((x) => {
+              const rows = occ[iso + "|" + room + "|" + x.key] || [];
+              if (!rows.length) { freeBy[x.key]++; return `<div class="slot free"><span class="sl">${x.label}</span>ว่าง</div>`; }
+              return `<div class="slot busy"><span class="sl">${x.label}</span>` + rows.map((r) =>
+                `<div class="fb-title">${escapeHtml(trunc(r.title, 40))}</div><div class="fb-time">${escapeHtml(r.meetingTime || "")}</div>`
+              ).join("") + "</div>";
+            }).join("");
+            return `<td class="zs">${inner}</td>`;
           }).join("");
-          html += `<tr class="${cls.join(" ")}" data-iso="${iso}"><td>${d} ${MONTHS_TH[FREE.m - 1]} ${FREE.y + 543} (${DOW_SHORT_TH[dow]})</td>${cells}<td class="cnt ${freeCount === 0 ? "zero" : ""}">${freeCount}/3</td></tr>`;
+          const freeCount = freeBy.am + freeBy.pm;
+          const wr = wocc[iso] || [];
+          const wst = webexState(wr);
+          const wcell = wr.length
+            ? `<td class="${wst.cls}"><div class="fb-title"><b>${wst.label}</b></div>` + wr.map((r) =>
+                `<div class="fb-title">${escapeHtml(trunc(r.title, 40))}</div><div class="fb-time">${escapeHtml(r.meetingTime || "")}</div>`).join("") + "</td>"
+            : `<td class="free">${wst.label}</td>`;
+          html += `<tr class="${cls.join(" ")}" data-iso="${iso}"><td>${d} ${MONTHS_TH[FREE.m - 1]} ${FREE.y + 543} (${DOW_SHORT_TH[dow]})</td>${cells}<td class="cnt ${freeCount === 0 ? "zero" : ""}">เช้า ${freeBy.am}/3<br>บ่าย ${freeBy.pm}/3</td>${wcell}</tr>`;
         }
         byId("freeRows").innerHTML = html;
         byId("freeRows").querySelectorAll("tr").forEach((tr) =>
@@ -1456,32 +1550,62 @@
         }
       }
 
-      // เตือนในหน้าจัดการ: ถ้าเลือก Zoom ห้องที่ถูกใช้แล้วในวันเดียวกัน (เตือนเฉยๆ ไม่บล็อกการบันทึก)
+      // เตือนในหน้าจัดการ: ถ้าเลือก Zoom ห้องที่ถูกใช้แล้วในช่วงเช้า/บ่ายเดียวกัน (เตือนเฉยๆ ไม่บล็อกการบันทึก เจ้าหน้าที่ตัดสินใจเอง)
       function updateRoomConflict() {
         const el = document.getElementById("roomConflictHint");
         if (!el) return;
         el.textContent = "";
         el.className = "field-hint";
         if (!ACTIVE_ROW) return;
-        const room = normZoomRoom(document.getElementById("fMeetingRoom").value);
-        if (!room) return;
+        const roomRaw = document.getElementById("fMeetingRoom").value;
+        const room = normZoomRoom(roomRaw);
+        const webex = !room && isWebexRoom(roomRaw);
+        if (!room && !webex) return;
         const bs = document.getElementById("fBookingStatus").value;
         const as = document.getElementById("fActivityStatus").value;
         if (bs === "ไม่อนุมัติ" || String(as).indexOf("ยกเลิก") !== -1) return;
         const myDays = rowDays(ACTIVE_ROW);
+        if (webex) {
+          // WebEx: ใช้พร้อมกันได้ไม่เกิน WEBEX_HOSTS การประชุมในช่วงเวลาเดียวกัน
+          const mine = timeRange(ACTIVE_ROW.meetingTime);
+          const others = ALL_ROWS.filter((r) =>
+            r.rowNumber !== ACTIVE_ROW.rowNumber &&
+            isActiveBooking(r) &&
+            isWebexRoom(r.meetingRoom) &&
+            rowDays(r).some((d) => myDays.indexOf(d) !== -1) &&
+            rangesOverlap(timeRange(r.meetingTime), mine));
+          const pts = [mine[0]].concat(others.map((r) => timeRange(r.meetingTime)[0]).filter((x) => x >= mine[0] && x < mine[1]));
+          let peak = 1;
+          pts.forEach((pt) => {
+            const n = 1 + others.filter((r) => { const t = timeRange(r.meetingTime); return t[0] <= pt && pt < t[1]; }).length;
+            if (n > peak) peak = n;
+          });
+          if (peak > WEBEX_HOSTS) {
+            el.className = "field-hint conflict";
+            el.textContent = "⚠ WebEx เต็ม " + WEBEX_HOSTS + " Host ในช่วงเวลาเดียวกัน: " + others.map((r) =>
+              r.title + " (" + r.meetingDate + (r.meetingTime ? " " + r.meetingTime : "") + ")").join(" | ");
+          } else {
+            el.className = "field-hint ok";
+            el.textContent = "✓ WebEx ว่าง (ช่วงเวลานี้ใช้พร้อมกันสูงสุด " + peak + "/" + WEBEX_HOSTS + " Host รวมรายการนี้)";
+          }
+          return;
+        }
+        const mySlots = zoomSlots(ACTIVE_ROW);
+        const slotText = ZOOM_SLOTS.filter((x) => mySlots.indexOf(x.key) !== -1).map((x) => x.label).join("และ");
         const clashes = ALL_ROWS.filter((r) =>
           r.rowNumber !== ACTIVE_ROW.rowNumber &&
           isActiveBooking(r) &&
           normZoomRoom(r.meetingRoom) === room &&
-          rowDays(r).some((d) => myDays.indexOf(d) !== -1));
+          rowDays(r).some((d) => myDays.indexOf(d) !== -1) &&
+          zoomSlots(r).some((sl) => mySlots.indexOf(sl) !== -1));
         if (clashes.length) {
           el.className = "field-hint conflict";
-          el.textContent = "⚠ " + room + " ถูกใช้แล้วในวันเดียวกัน: " + clashes.map((r) =>
+          el.textContent = "⚠ " + room + " ถูกใช้แล้วในช่วง" + slotText + "ของวันเดียวกัน: " + clashes.map((r) =>
             r.title + " (" + r.meetingDate + (r.endDate && r.endDate !== r.meetingDate ? " - " + r.endDate : "") + (r.meetingTime ? " " + r.meetingTime : "") + ")"
           ).join(" | ");
         } else {
           el.className = "field-hint ok";
-          el.textContent = "✓ " + room + " ว่างในวันที่ประชุมนี้";
+          el.textContent = "✓ " + room + " ว่างในช่วง" + slotText + "ของวันที่ประชุมนี้";
         }
       }
 
